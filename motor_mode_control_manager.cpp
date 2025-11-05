@@ -169,8 +169,8 @@ void MotorModeControlManager::setTorqueParameter(double value)
         return;
     }
     
-    // 参数值范围限制 (0 到 100)
-    if (value < 0.0) value = 0.0;
+    // 参数值范围限制 (-100 到 100)
+    if (value < -100.0) value = -100.0;
     if (value > 100.0) value = 100.0;
     
     m_torqueParameter = value;
@@ -190,8 +190,8 @@ void MotorModeControlManager::setSpeedParameter(double value)
         return;
     }
     
-    // 参数值范围限制 (0 到 100)
-    if (value < 0.0) value = 0.0;
+    // 参数值范围限制 (-100 到 100)
+    if (value < -100.0) value = -100.0;
     if (value > 100.0) value = 100.0;
     
     m_speedParameter = value;
@@ -211,9 +211,9 @@ void MotorModeControlManager::setPositionParameter(double value)
         return;
     }
     
-    // 参数值范围限制 (0 到 100)
-    if (value < 0.0) value = 0.0;
-    if (value > 100.0) value = 100.0;
+    // 参数值范围限制 (-360 到 360)，对应-360~360度
+    if (value < -360.0) value = -360.0;
+    if (value > 360.0) value = 360.0;
     
     m_positionParameter = value;
     
@@ -222,7 +222,7 @@ void MotorModeControlManager::setPositionParameter(double value)
         updateTargetValueFromParameter();
     }
     
-    log(QString("位置模式参数值设置为: %1").arg(value));
+    log(QString("位置模式参数值设置为: %1 度").arg(value));
     emit positionParameterChanged();
 }
 
@@ -294,20 +294,20 @@ void MotorModeControlManager::updateTargetValueFromParameter()
     // 根据当前模式将对应模式的参数值(0-100)转换为对应的目标值范围
     switch (m_currentMode) {
     case TORQUE_MODE:
-        // 力矩模式: 力矩参数值0-100映射到-100~100Nm
-        setTargetTorque(m_torqueParameter * 2.0 - 100.0); // 0对应-100Nm, 50对应0Nm, 100对应100Nm
+        // 力矩模式: 力矩参数值直接对应目标力矩值
+        setTargetTorque(m_torqueParameter); // 参数值直接对应力矩值
         log(QString("力矩模式目标值更新: %1 Nm (参数值: %2)").arg(m_targetTorque).arg(m_torqueParameter));
         break;
         
     case SPEED_MODE:
-        // 速度模式: 速度参数值0-100映射到-3000~3000RPM
-        setTargetSpeed(m_speedParameter * 60.0 - 3000.0); // 0对应-3000RPM, 50对应0RPM, 100对应3000RPM
+        // 速度模式: 速度参数值直接对应目标速度值
+        setTargetSpeed(m_speedParameter); // 参数值直接对应速度值
         log(QString("速度模式目标值更新: %1 RPM (参数值: %2)").arg(m_targetSpeed).arg(m_speedParameter));
         break;
         
     case POSITION_MODE:
-        // 位置模式: 位置参数值0-100映射到-360~360度
-        setTargetPosition(m_positionParameter * 7.2 - 360.0); // 0对应-360度, 50对应0度, 100对应360度
+        // 位置模式: 位置参数值直接对应角度值
+        setTargetPosition(m_positionParameter); // 参数值直接对应角度值
         log(QString("位置模式目标值更新: %1 度 (参数值: %2)").arg(m_targetPosition).arg(m_positionParameter));
         break;
     }

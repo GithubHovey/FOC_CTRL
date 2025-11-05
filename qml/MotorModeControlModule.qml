@@ -198,6 +198,20 @@ Rectangle {
                         }
                     }
                     
+                    // 根据当前模式获取对应的参数范围
+                    function getCurrentParameterRange() {
+                        switch (motorModeManager.currentMode) {
+                        case 0: // TORQUE_MODE
+                            return { from: -100, to: 100 }
+                        case 1: // SPEED_MODE
+                            return { from: -100, to: 100 }
+                        case 2: // POSITION_MODE
+                            return { from: -360, to: 360 }
+                        default:
+                            return { from: 0, to: 100 }
+                        }
+                    }
+                    
                     onTextChanged: {
                         var value = Number(text)
                         if (!isNaN(value)) {
@@ -254,8 +268,8 @@ Rectangle {
                 id: parameterSlider
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
-                from: 0
-                to: 100
+                from: getCurrentParameterRange().from
+                to: getCurrentParameterRange().to
                 value: getCurrentParameterValue()
                 live: true
                 
@@ -270,6 +284,20 @@ Rectangle {
                         return motorModeManager.positionParameter
                     default:
                         return motorModeManager.parameterValue
+                    }
+                }
+                
+                // 根据当前模式获取对应的参数范围
+                function getCurrentParameterRange() {
+                    switch (motorModeManager.currentMode) {
+                    case 0: // TORQUE_MODE
+                        return { from: -100, to: 100 }
+                    case 1: // SPEED_MODE
+                        return { from: -100, to: 100 }
+                    case 2: // POSITION_MODE
+                        return { from: -360, to: 360 }
+                    default:
+                        return { from: 0, to: 100 }
                     }
                 }
                 

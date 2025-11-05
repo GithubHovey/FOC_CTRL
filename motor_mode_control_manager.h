@@ -87,7 +87,7 @@ private:
     double m_parameterValue;        // 参数值 (0-100)
     double m_torqueParameter;       // 力矩模式参数值 (0-100)
     double m_speedParameter;        // 速度模式参数值 (0-100)
-    double m_positionParameter;     // 位置模式参数值 (0-100)
+    double m_positionParameter;     // 位置模式参数值 (-3600~3600)，对应-360~360度，单位0.1°
 };
 
 #endif // MOTOR_MODE_CONTROL_MANAGER_H
