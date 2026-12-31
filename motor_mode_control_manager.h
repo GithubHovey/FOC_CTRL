@@ -7,16 +7,18 @@
 class MotorModeControlManager : public QObject
 {
     Q_OBJECT
-    
+
 public:
     // 电机控制模式枚举
     enum ControlMode {
         TORQUE_MODE = 0,    // 力矩模式
-        SPEED_MODE = 1,      // 速度模式
+        SPEED_MODE = 1,     // 速度模式
         POSITION_MODE = 2   // 位置模式
     };
     Q_ENUM(ControlMode)
-    
+
+    static MotorModeControlManager* getInstance();
+
     // 属性声明
     Q_PROPERTY(ControlMode currentMode READ currentMode WRITE setCurrentMode NOTIFY currentModeChanged)
     Q_PROPERTY(double targetTorque READ targetTorque WRITE setTargetTorque NOTIFY targetTorqueChanged)
@@ -30,7 +32,7 @@ public:
 
 public:
     explicit MotorModeControlManager(QObject *parent = nullptr);
-    
+
     // 属性读取方法
     ControlMode currentMode() const;
     double targetTorque() const;
@@ -41,7 +43,7 @@ public:
     double torqueParameter() const;
     double speedParameter() const;
     double positionParameter() const;
-    
+
     // 属性设置方法
     void setCurrentMode(ControlMode mode);
     void setTargetTorque(double torque);
@@ -52,7 +54,7 @@ public:
     void setTorqueParameter(double value);
     void setSpeedParameter(double value);
     void setPositionParameter(double value);
-    
+
     // QML可调用方法
     Q_INVOKABLE void toggleEnable();
     Q_INVOKABLE void setModeFromString(const QString &modeString);
@@ -75,19 +77,23 @@ signals:
 private:
     // 根据当前模式更新参数值到对应的目标值
     void updateTargetValueFromParameter();
-    
+
     // 记录日志
     void log(const QString &message);
-    
+
+    // 向串口发送命令（返回是否成功加入发送队列）
+    bool sendModeSetCommand();
+    bool sendStartStopCommand(bool start);
+
     ControlMode m_currentMode;      // 当前控制模式
-    double m_targetTorque;          // 目标力矩 (Nm)
-    double m_targetSpeed;           // 目标速度 (RPM)
-    double m_targetPosition;        // 目标位置 (度)
+    double m_targetTorque;          // 目标力矩 (mA，协议 0x0A int16)
+    double m_targetSpeed;           // 目标速度 (RPM，协议 0x0B int16)
+    double m_targetPosition;        // 目标位置 (度，协议 0x0C 以 0.1 度发送)
     bool m_isEnabled;               // 使能状态
-    double m_parameterValue;        // 参数值 (0-100)
-    double m_torqueParameter;       // 力矩模式参数值 (0-100)
-    double m_speedParameter;        // 速度模式参数值 (0-100)
-    double m_positionParameter;     // 位置模式参数值 (-3600~3600)，对应-360~360度，单位0.1°
+    double m_parameterValue;        // 当前模式参数值
+    double m_torqueParameter;       // 力矩模式参数值 (mA, -3000~3000)
+    double m_speedParameter;        // 速度模式参数值 (RPM, -3000~3000)
+    double m_positionParameter;     // 位置模式参数值 (度, -360~360)
 };
 
 #endif // MOTOR_MODE_CONTROL_MANAGER_H

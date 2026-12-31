@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import FOC_CTRL 1.0
 
 Rectangle {
     id: logModule
@@ -13,24 +14,28 @@ Rectangle {
     property alias warningChecked: warningCheckBox.checked
     property alias errorChecked: errorCheckBox.checked
     property alias logText: logContentText.text
-    
+
     signal logLevelChanged()
     signal clearLogRequested()
-    
-    function addLogMessage(message) {
-        // 添加时间戳
-        var timestamp = new Date().toLocaleTimeString()
-        var formattedMessage = "[" + timestamp + "] " + message
-        
-        // 添加到日志内容
-        if (logContentText.text === qsTr("日志显示区域")) {
-            logContentText.text = formattedMessage
-        } else {
-            logContentText.text += "\n" + formattedMessage
-        }
-        
-        // 自动滚动到底部
+
+    function rebuild() {
+        logContentText.text = LogManager.text(debugCheckBox.checked, infoCheckBox.checked,
+                                              warningCheckBox.checked, errorCheckBox.checked)
         logContentText.cursorPosition = logContentText.text.length
+    }
+
+    Connections {
+        target: LogManager
+        function onEntryAdded(level, time, message) {
+            logModule.rebuild()
+        }
+        function onCleared() {
+            logModule.rebuild()
+        }
+    }
+
+    Component.onCompleted: {
+        rebuild()
     }
 
     ColumnLayout {
@@ -62,7 +67,10 @@ Rectangle {
                     color: "#FFFFFF"
                     verticalAlignment: Text.AlignVCenter
                 }
-                onCheckedChanged: logLevelChanged()
+                onCheckedChanged: {
+                    logLevelChanged()
+                    logModule.rebuild()
+                }
             }
 
             CheckBox {
@@ -84,7 +92,10 @@ Rectangle {
                     color: "#FFFFFF"
                     verticalAlignment: Text.AlignVCenter
                 }
-                onCheckedChanged: logLevelChanged()
+                onCheckedChanged: {
+                    logLevelChanged()
+                    logModule.rebuild()
+                }
             }
 
             CheckBox {
@@ -106,7 +117,10 @@ Rectangle {
                     color: "#FFFFFF"
                     verticalAlignment: Text.AlignVCenter
                 }
-                onCheckedChanged: logLevelChanged()
+                onCheckedChanged: {
+                    logLevelChanged()
+                    logModule.rebuild()
+                }
             }
 
             CheckBox {
@@ -128,7 +142,10 @@ Rectangle {
                     color: "#FFFFFF"
                     verticalAlignment: Text.AlignVCenter
                 }
-                onCheckedChanged: logLevelChanged()
+                onCheckedChanged: {
+                    logLevelChanged()
+                    logModule.rebuild()
+                }
             }
 
             Item {
@@ -146,7 +163,11 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
-                onClicked: clearLogRequested()
+                onClicked: {
+                    clearLogRequested()
+                    LogManager.clear()
+                    logModule.rebuild()
+                }
             }
         }
 
@@ -157,18 +178,23 @@ Rectangle {
             color: "#1E1E1E"
             border.width: 1
             border.color: "#464647"
-            
+
             ScrollView {
                 anchors.fill: parent
                 anchors.margins: 5
-                
-                TextEdit {
+
+                TextArea {
                     id: logContentText
-                    text: qsTr("日志显示区域")
+                    text: ""
                     color: "#CCCCCC"
                     readOnly: true
-                    wrapMode: Text.WordWrap
+                    wrapMode: TextArea.WrapAnywhere
                     selectByMouse: true
+                    font.family: "Consolas, Monaco, monospace"
+                    font.pixelSize: 12
+                    background: Rectangle {
+                        color: "transparent"
+                    }
                 }
             }
         }

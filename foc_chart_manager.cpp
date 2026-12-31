@@ -2,6 +2,44 @@
 #include "serial_communication_manager.h"
 #include <QDebug>
 #include <QRandomGenerator>
+#include <cstring>
+
+namespace {
+
+// 按协议数据 ID 的类型把 4 字节原始数据（小端）转成数值
+double decodeChartValue(quint8 dataId, uint32_t raw)
+{
+    switch (dataId) {
+    case DATA_ID_POLE_PAIRS:
+    case DATA_ID_CONTROL_MODE:
+    case DATA_ID_INTERFACE_MODE:
+    case DATA_ID_MOTOR_STATE:
+    case DATA_ID_HALL_CALIBRATION_STATUS:
+        return static_cast<double>(raw & 0xFFu);
+    case DATA_ID_HALL_X_DC_OFFSET:
+    case DATA_ID_HALL_Y_DC_OFFSET:
+        return static_cast<double>(raw & 0xFFFFu);
+    case DATA_ID_CAN_ID:
+    case DATA_ID_TORQUE_LOOP_EXECUTION_TIME:
+    case DATA_ID_SPEED_LOOP_EXECUTION_TIME:
+    case DATA_ID_POSITION_LOOP_EXECUTION_TIME:
+        return static_cast<double>(raw);
+    default:
+        {
+            float f = 0.0f;
+            std::memcpy(&f, &raw, sizeof(f));
+            return static_cast<double>(f);
+        }
+    }
+}
+
+} // namespace
+
+FOCChartManager* FOCChartManager::getInstance()
+{
+    static FOCChartManager instance;
+    return &instance;
+}
 
 FOCChartManager::FOCChartManager(QObject *parent)
     : QObject(parent)
@@ -473,14 +511,28 @@ void FOCChartManager::onReadDataReceived(uint8_t dataId, uint32_t dataValue)
         return;
     }
     
-    // 将32位无符号整数转换为double类型
-    double convertedValue = static_cast<double>(dataValue);
-    
+    // 按协议类型解析原始 4 字节数据（float / uint8 / uint16 / uint32 等）
+    const double convertedValue = decodeChartValue(dataId, dataValue);
+
     // 更新变量数值
     updateVariableValue(variableName, convertedValue);
-    
+
     // 记录数据接收日志（避免过多输出，可以注释掉）
     // log(QString("接收到数据 - 变量: %1, ID: %2, 值: %3").arg(variableName).arg(dataId).arg(convertedValue));
+}
+
+void FOCChartManager::onStatusReportReceived(int currentU_mA, int currentV_mA, int currentW_mA,
+                                             int speed_rpm, int position_0p1deg)
+{
+    Q_UNUSED(currentU_mA)
+    Q_UNUSED(currentV_mA)
+    Q_UNUSED(currentW_mA)
+    Q_UNUSED(position_0p1deg)
+    if (!m_isCollecting) {
+        return;
+    }
+    // 下位机 0x17 读回有缺陷，转速统一取自 0x09 状态上报
+    updateVariableValue(QStringLiteral("转速"), static_cast<double>(speed_rpm));
 }
 
 QString FOCChartManager::getVariableNameFromDataId(uint8_t dataId)
@@ -563,6 +615,15 @@ void FOCChartManager::sendReadVariableCommands()
     
     // 遍历选中的变量列表，发送读取指令
     for (const QString& variableName : m_selectedVariables) {
+        if (variableName == QStringLiteral("转速")) {
+            // 转速使用 0x09 状态上报（下位机 0x17 读回有缺陷）
+            QByteArray data(10, 0x00);
+            serialManager->pushCmd(data, CMD_STATUS_REPORT);
+            continue;
+        }
+        if (variableName == QStringLiteral("调试正弦波")) {
+            continue; // 本地模拟变量，不发送串口请求
+        }
         // 查找变量对应的数据ID
         if (m_variableToDataId.contains(variableName)) {
             quint8 dataId = m_variableToDataId[variableName];
@@ -571,16 +632,8 @@ void FOCChartManager::sendReadVariableCommands()
             QByteArray data(10, 0x00);
             data[0] = dataId; // 第一个字节为数据ID
             
-            // 发送读取指令
-            bool success = serialManager->pushCmd(data, CMD_READ_DATA);
-            
-            if (success) {
-                qDebug() << "发送读取指令成功，变量:" << variableName << "数据ID:" << QString("0x%1").arg(dataId, 2, 16, QChar('0'));
-            } else {
-                qDebug() << "发送读取指令失败，变量:" << variableName;
-            }
-        } else {
-            qDebug() << "未找到变量对应的数据ID:" << variableName;
+            // 发送读取指令（SerialCommunicationManager 会自动合并同 ID 的积压请求）
+            serialManager->pushCmd(data, CMD_READ_DATA);
         }
     }
 }

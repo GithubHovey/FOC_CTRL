@@ -151,9 +151,10 @@ Rectangle {
         })
     }
     
-    // 实际数据接收器 - 从C++后端获取转速数据
+    // 实际数据接收器 - 从C++后端获取变量数值
     property real timeCounter: 0
-    
+    property bool autoFollow: true   // 自动跟随最新数据；拖动/缩放后暂停，清空后恢复
+
     // 主动读取定时器 - 10ms读取一次变量值
     Timer {
         id: variableReadTimer
@@ -161,29 +162,27 @@ Rectangle {
         running: isCollecting  // 只在采集状态下运行
         repeat: true
         onTriggered: {
+            // 时间计数器每个采样周期只递增一次（与变量数量无关）
+            timeCounter += 10  // 10ms，对应100Hz的更新频率
+
             // 为每个变量读取当前值并更新曲线
             for (var i = 0; i < variableList.length; i++) {
                 var variableName = variableList[i].name
                 var currentValue = FOC.FOCChartManager.getVariableValue(variableName)
-                
-                // 时间计数器递增（以毫秒为单位，与X轴一致）
-                timeCounter += 10  // 10ms，对应100Hz的更新频率
-                
-                // 处理数据，添加到对应的曲线系列
                 variableList[i].series.append(timeCounter, currentValue)
-                
+
                 // 限制数据点数量，避免内存溢出（保留20000ms的数据）
                 if (variableList[i].series.count > 2000) {  // 20000ms / 10ms = 2000个点
                     variableList[i].series.remove(0)
                 }
-                
-                // 自动调整X轴范围（以毫秒为单位）
-                if (timeCounter > axisX.max) {
-                    axisX.max = timeCounter
-                    axisX.min = Math.max(0, timeCounter - 20000)  // 显示最近20000ms的数据
-                }
-                
-                // 调试信息已移除，避免控制台输出过多信息
+            }
+
+            FOC.FOCChartManager.dataLengthMs = Math.max(20000, timeCounter)
+
+            // 自动调整X轴范围（以毫秒为单位）
+            if (autoFollow && timeCounter > axisX.max) {
+                axisX.max = timeCounter
+                axisX.min = Math.max(0, timeCounter - 20000)  // 显示最近20000ms的数据
             }
         }
     }
@@ -265,20 +264,27 @@ Rectangle {
                     margins: 5
                 }
                 height: 20
+                z: 2   // 置于 MouseArea 之上，保证可拖动
                 from: 0
                 to: 1
                 value: FOC.FOCChartManager.scrollPosition
                 
                 // 动态计算滚动条长度（可见范围占总数据范围的比例）
                 property real visibleRange: axisX.max - axisX.min
-                property real totalRange: FOC.FOCChartManager.dataLengthMs
+                property real totalRange: Math.max(FOC.FOCChartManager.dataLengthMs, 20000)
                 property real handleSizeRatio: Math.max(visibleRange / totalRange, 0.05) // 最小为5%，避免滚动条太小
                 
-                onValueChanged: {
-                    // 更新C++后端的滚动条位置，添加安全检查
-                    if (FOC.FOCChartManager && typeof FOC.FOCChartManager.setScrollPosition === "function") {
-                        FOC.FOCChartManager.setScrollPosition(value)
+                onMoved: {
+                    var total = Math.max(FOC.FOCChartManager.dataLengthMs, 20000)
+                    var visible = axisX.max - axisX.min
+                    if (total > visible) {
+                        var newMin = value * (total - visible)
+                        axisX.min = newMin
+                        axisX.max = newMin + visible
                     }
+                    focChartModule.autoFollow = (value >= 0.999)
+                    FOC.FOCChartManager.updateViewState(axisX.min, axisX.max, axisY.min, axisY.max,
+                                                        FOC.FOCChartManager.zoomFactor)
                 }
                 
                 background: Rectangle {
@@ -344,18 +350,12 @@ Rectangle {
                         axisX.max += xDelta
                         axisY.min += yDelta
                         axisY.max += yDelta
-                        
-                        // 更新滚动条位置
-                        var totalDataLength = FOC.FOCChartManager.dataLengthMs
-                        var visibleRange = axisX.max - axisX.min
-                        var scrollPosition = axisX.min / (totalDataLength - visibleRange)
-                        
-                        if (scrollPosition < 0.0) scrollPosition = 0.0
-                        if (scrollPosition > 1.0) scrollPosition = 1.0
-                        
+                        focChartModule.autoFollow = false
+
                         // 更新C++后端的视图状态
-                        FOC.FOCChartManager.updateViewState(axisX.min, axisX.max, axisY.min, axisY.max, 1.0)
-                        
+                        FOC.FOCChartManager.updateViewState(axisX.min, axisX.max, axisY.min, axisY.max,
+                                                            FOC.FOCChartManager.zoomFactor)
+
                         lastX = mouse.x
                         lastY = mouse.y
                     }
@@ -401,17 +401,10 @@ Rectangle {
                     axisX.max = axisX.min + newXRange
                     axisY.min = centerY - ((plotArea.height - relativeY) / plotArea.height) * newYRange
                     axisY.max = axisY.min + newYRange
-                    
-                    // 更新滚动条位置
-                    var totalDataLength = FOC.FOCChartManager.dataLengthMs
-                    var visibleRange = axisX.max - axisX.min
-                    var scrollPosition = axisX.min / (totalDataLength - visibleRange)
-                    
-                    if (scrollPosition < 0.0) scrollPosition = 0.0
-                    if (scrollPosition > 1.0) scrollPosition = 1.0
-                    
+                    focChartModule.autoFollow = false
+
                     // 更新C++后端的视图状态
-                    FOC.FOCChartManager.updateViewState(axisX.min, axisX.max, axisY.min, axisY.max, zoom)
+                    FOC.FOCChartManager.updateViewState(axisX.min, axisX.max, axisY.min, axisY.max, zoomFactor)
                 }
                 
                 // 显示坐标的函数
@@ -581,17 +574,18 @@ Rectangle {
                 }
                 onClicked: {
                     // 清空所有动态添加的曲线
-                    for (var i = 0; i < chartView.count; i++) {
-                        var series = chartView.series(i)
-                        if (series && series.objectName !== "axisX" && series.objectName !== "axisY") {
-                            series.clear()
-                        }
+                    for (var i = 0; i < variableList.length; i++) {
+                        variableList[i].series.clear()
                     }
-                    dataTimer.timeCounter = 0
+                    focChartModule.timeCounter = 0
+                    focChartModule.autoFollow = true
                     axisX.min = 0
                     axisX.max = 20000
                     axisY.min = -1200
                     axisY.max = 1200
+                    xAxisSlider.value = 0
+                    FOC.FOCChartManager.dataLengthMs = 20000
+                    FOC.FOCChartManager.updateViewState(0, 20000, -1200, 1200, 1.0)
                     clearChartRequested()
                 }
             }

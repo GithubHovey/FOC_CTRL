@@ -48,22 +48,49 @@ ApplicationWindow {
                 }
 
                 // 日志系统图标
-                Button {
-                    id: logButton
-                    width: 30
+                Item {
+                    width: 34
                     height: 30
-                    background: Rectangle {
-                        color: "#3C3C3C"
-                        radius: 15
+                    Layout.alignment: Qt.AlignVCenter
+
+                    Button {
+                        id: logButton
+                        anchors.fill: parent
+                        width: 30
+                        height: 30
+                        background: Rectangle {
+                            color: "#3C3C3C"
+                            radius: 15
+                        }
+                        contentItem: Text {
+                            text: "📋"
+                            font.pixelSize: 16
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: {
+                            logDialog.visible = !logDialog.visible;
+                        }
                     }
-                    contentItem: Text {
-                        text: "📋"
-                        font.pixelSize: 16
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    onClicked: {
-                        logDialog.visible = !logDialog.visible;
+
+                    // Error 数量角标
+                    Rectangle {
+                        visible: LogManager.errorCount > 0
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        width: Math.max(18, errorBadgeText.implicitWidth + 6)
+                        height: 18
+                        radius: 9
+                        color: "#E74C3C"
+                        z: 2
+                        Text {
+                            id: errorBadgeText
+                            anchors.centerIn: parent
+                            text: LogManager.errorCount > 99 ? "99+" : LogManager.errorCount
+                            color: "#FFFFFF"
+                            font.pixelSize: 10
+                            font.bold: true
+                        }
                     }
                 }
             }
@@ -163,11 +190,9 @@ ApplicationWindow {
                         
                         onReadDataRequested: {
                             console.log("读取数据 - ID:", motorDataRW.dataId, "类型:", motorDataRW.dataType)
-                            motorDataRW.resultText = "读取成功: " + Math.random().toFixed(2)
                         }
                         onWriteDataRequested: {
                             console.log("写入数据 - ID:", motorDataRW.dataId, "类型:", motorDataRW.dataType, "值:", motorDataRW.dataValue)
-                            motorDataRW.resultText = "写入成功"
                         }
                     }
 
@@ -209,7 +234,8 @@ ApplicationWindow {
                                "Warning:", logModule.warningChecked, "Error:", logModule.errorChecked)
                 }
                 onClearLogRequested: {
-                    logModule.logText = ""
+                    LogManager.clear()
+                    logModule.rebuild()
                     console.log("清空日志")
                 }
             }
@@ -228,6 +254,7 @@ ApplicationWindow {
             if (status.includes("成功") || status.includes("失败") || status.includes("超时")) {
                 commandControl.calibrationInProgress = false
             }
+            console.log("校准状态:", status)
         })
         
         console.log("主界面初始化完成，信号连接已建立")

@@ -1,5 +1,15 @@
 #include "motor_mode_control_manager.h"
+#include "serial_communication_manager.h"
 #include <QDebug>
+#include <QByteArray>
+#include <cmath>
+#include <cstring>
+
+MotorModeControlManager* MotorModeControlManager::getInstance()
+{
+    static MotorModeControlManager instance;
+    return &instance;
+}
 
 MotorModeControlManager::MotorModeControlManager(QObject *parent)
     : QObject(parent)
@@ -62,13 +72,18 @@ double MotorModeControlManager::positionParameter() const
     return m_positionParameter;
 }
 
-// 属性设置方法
 void MotorModeControlManager::setCurrentMode(ControlMode mode)
 {
     if (m_currentMode != mode) {
+        // 需求：每次切换控制模式时自动取消使能（会向下位机发送停止命令）
+        if (m_isEnabled) {
+            m_isEnabled = false;
+            log("切换控制模式，自动取消使能");
+            sendStartStopCommand(false);
+            emit isEnabledChanged();
+        }
+
         m_currentMode = mode;
-        
-        // 切换模式时，更新参数值显示为对应模式的参数值
         switch (mode) {
         case TORQUE_MODE:
             m_parameterValue = m_torqueParameter;
@@ -80,11 +95,11 @@ void MotorModeControlManager::setCurrentMode(ControlMode mode)
             m_parameterValue = m_positionParameter;
             break;
         }
-        
-        // 根据当前参数值更新对应的目标值
+
         updateTargetValueFromParameter();
-        
         log(QString("控制模式切换为: %1 (参数值: %2)").arg(getModeString()).arg(m_parameterValue));
+        sendModeSetCommand();
+
         emit currentModeChanged();
         emit parameterValueChanged();
     }
@@ -95,13 +110,12 @@ void MotorModeControlManager::setTargetTorque(double torque)
     if (qFuzzyCompare(m_targetTorque, torque)) {
         return;
     }
-    
-    // 力矩范围限制 (-100 Nm 到 100 Nm)
-    if (torque < -100.0) torque = -100.0;
-    if (torque > 100.0) torque = 100.0;
-    
+    // 力矩命令 0x0A 为 int16 电流值（mA）
+    if (torque < -3000.0) torque = -3000.0;
+    if (torque > 3000.0) torque = 3000.0;
+
     m_targetTorque = torque;
-    log(QString("目标力矩设置为: %1 Nm").arg(torque));
+    log(QString("目标力矩设置为: %1 mA").arg(torque));
     emit targetTorqueChanged();
 }
 
@@ -110,11 +124,10 @@ void MotorModeControlManager::setTargetSpeed(double speed)
     if (qFuzzyCompare(m_targetSpeed, speed)) {
         return;
     }
-    
-    // 速度范围限制 (-3000 RPM 到 3000 RPM)
+    // 速度命令 0x0B 为 int16，单位 RPM
     if (speed < -3000.0) speed = -3000.0;
     if (speed > 3000.0) speed = 3000.0;
-    
+
     m_targetSpeed = speed;
     log(QString("目标速度设置为: %1 RPM").arg(speed));
     emit targetSpeedChanged();
@@ -125,11 +138,10 @@ void MotorModeControlManager::setTargetPosition(double position)
     if (qFuzzyCompare(m_targetPosition, position)) {
         return;
     }
-    
-    // 位置范围限制 (-360 度 到 360 度)
+    // 位置命令 0x0C 为 int16，单位 0.1 度，目标范围 ±360 度
     if (position < -360.0) position = -360.0;
     if (position > 360.0) position = 360.0;
-    
+
     m_targetPosition = position;
     log(QString("目标位置设置为: %1 度").arg(position));
     emit targetPositionChanged();
@@ -137,11 +149,26 @@ void MotorModeControlManager::setTargetPosition(double position)
 
 void MotorModeControlManager::setIsEnabled(bool enabled)
 {
-    if (m_isEnabled != enabled) {
-        m_isEnabled = enabled;
-        log(QString("电机%1").arg(enabled ? "使能" : "禁能"));
-        emit isEnabledChanged();
+    if (m_isEnabled == enabled) {
+        return;
     }
+    if (enabled) {
+        auto* serialManager = SerialCommunicationManager::getInstance();
+        if (!serialManager->isConnected()) {
+            log("串口未连接，无法使能电机");
+            emit logMessage("enable failed: serial not connected");
+            return;
+        }
+    }
+
+    m_isEnabled = enabled;
+    log(QString("电机%1").arg(enabled ? "使能" : "禁能"));
+    sendStartStopCommand(enabled);
+    if (enabled) {
+        // 使能后立即按当前模式与参数下发一次目标值
+        sendControlCommand();
+    }
+    emit isEnabledChanged();
 }
 
 void MotorModeControlManager::setParameterValue(double value)
@@ -149,18 +176,18 @@ void MotorModeControlManager::setParameterValue(double value)
     if (qFuzzyCompare(m_parameterValue, value)) {
         return;
     }
-    
-    // 参数值范围限制 (0 到 100)
-    if (value < 0.0) value = 0.0;
-    if (value > 100.0) value = 100.0;
-    
-    m_parameterValue = value;
-    
-    // 根据当前模式更新对应的目标值
-    updateTargetValueFromParameter();
-    
-    log(QString("参数值设置为: %1").arg(value));
-    emit parameterValueChanged();
+
+    switch (m_currentMode) {
+    case TORQUE_MODE:
+        setTorqueParameter(value);
+        return;
+    case SPEED_MODE:
+        setSpeedParameter(value);
+        return;
+    case POSITION_MODE:
+        setPositionParameter(value);
+        return;
+    }
 }
 
 void MotorModeControlManager::setTorqueParameter(double value)
@@ -168,19 +195,18 @@ void MotorModeControlManager::setTorqueParameter(double value)
     if (qFuzzyCompare(m_torqueParameter, value)) {
         return;
     }
-    
-    // 参数值范围限制 (-100 到 100)
-    if (value < -100.0) value = -100.0;
-    if (value > 100.0) value = 100.0;
-    
+    if (value < -3000.0) value = -3000.0;
+    if (value > 3000.0) value = 3000.0;
+
     m_torqueParameter = value;
-    
-    // 如果当前是力矩模式，更新目标值
     if (m_currentMode == TORQUE_MODE) {
+        m_parameterValue = value;
         updateTargetValueFromParameter();
+        emit parameterValueChanged();
+        if (m_isEnabled) {
+            sendControlCommand();
+        }
     }
-    
-    log(QString("力矩模式参数值设置为: %1").arg(value));
     emit torqueParameterChanged();
 }
 
@@ -189,19 +215,18 @@ void MotorModeControlManager::setSpeedParameter(double value)
     if (qFuzzyCompare(m_speedParameter, value)) {
         return;
     }
-    
-    // 参数值范围限制 (-100 到 100)
-    if (value < -100.0) value = -100.0;
-    if (value > 100.0) value = 100.0;
-    
+    if (value < -3000.0) value = -3000.0;
+    if (value > 3000.0) value = 3000.0;
+
     m_speedParameter = value;
-    
-    // 如果当前是速度模式，更新目标值
     if (m_currentMode == SPEED_MODE) {
+        m_parameterValue = value;
         updateTargetValueFromParameter();
+        emit parameterValueChanged();
+        if (m_isEnabled) {
+            sendControlCommand();
+        }
     }
-    
-    log(QString("速度模式参数值设置为: %1").arg(value));
     emit speedParameterChanged();
 }
 
@@ -210,19 +235,18 @@ void MotorModeControlManager::setPositionParameter(double value)
     if (qFuzzyCompare(m_positionParameter, value)) {
         return;
     }
-    
-    // 参数值范围限制 (-360 到 360)，对应-360~360度
     if (value < -360.0) value = -360.0;
     if (value > 360.0) value = 360.0;
-    
+
     m_positionParameter = value;
-    
-    // 如果当前是位置模式，更新目标值
     if (m_currentMode == POSITION_MODE) {
+        m_parameterValue = value;
         updateTargetValueFromParameter();
+        emit parameterValueChanged();
+        if (m_isEnabled) {
+            sendControlCommand();
+        }
     }
-    
-    log(QString("位置模式参数值设置为: %1 度").arg(value));
     emit positionParameterChanged();
 }
 
@@ -255,60 +279,96 @@ QString MotorModeControlManager::getModeString() const
     }
 }
 
+bool MotorModeControlManager::sendModeSetCommand()
+{
+    auto* serialManager = SerialCommunicationManager::getInstance();
+    if (!serialManager->isConnected()) {
+        log("串口未连接，模式设置未发送");
+        return false;
+    }
+    QByteArray data(10, 0);
+    data[0] = static_cast<char>(static_cast<int>(m_currentMode));
+    return serialManager->pushCmd(data, CMD_MODE_SET);
+}
+
+bool MotorModeControlManager::sendStartStopCommand(bool start)
+{
+    auto* serialManager = SerialCommunicationManager::getInstance();
+    if (!serialManager->isConnected()) {
+        log("串口未连接，启停命令未发送");
+        return false;
+    }
+    QByteArray data(10, 0);
+    return serialManager->pushCmd(data, start ? CMD_MOTOR_START : CMD_MOTOR_STOP);
+}
+
 void MotorModeControlManager::sendControlCommand()
 {
+    auto* serialManager = SerialCommunicationManager::getInstance();
     if (!m_isEnabled) {
         log("电机未使能，无法发送控制命令");
         return;
     }
-    
+    if (!serialManager->isConnected()) {
+        log("串口未连接，控制命令未发送");
+        return;
+    }
+
+    QByteArray data(10, 0);
+    qint16 payload = 0;
+    motor_command_t cmd;
     double targetValue = 0.0;
     QString valueUnit;
-    
+
     switch (m_currentMode) {
     case TORQUE_MODE:
         targetValue = m_targetTorque;
-        valueUnit = "Nm";
+        payload = static_cast<qint16>(std::lround(targetValue));
+        cmd = CMD_TORQUE_CONTROL;
+        valueUnit = "mA";
         break;
     case SPEED_MODE:
         targetValue = m_targetSpeed;
+        payload = static_cast<qint16>(std::lround(targetValue));
+        cmd = CMD_SPEED_CONTROL;
         valueUnit = "RPM";
         break;
     case POSITION_MODE:
+    default:
         targetValue = m_targetPosition;
+        payload = static_cast<qint16>(std::lround(targetValue * 10.0)); // 0.1 度
+        cmd = CMD_POSITION_CONTROL;
         valueUnit = "度";
         break;
     }
-    
+
+    data[0] = static_cast<char>(payload & 0xFF);
+    data[1] = static_cast<char>((payload >> 8) & 0xFF);
+
+    if (!serialManager->pushCmd(data, cmd)) {
+        log("控制命令发送失败");
+        return;
+    }
+
     log(QString("发送控制命令 - 模式: %1, 目标值: %2 %3")
-        .arg(getModeString())
-        .arg(targetValue)
-        .arg(valueUnit));
-    
+            .arg(getModeString())
+            .arg(targetValue)
+            .arg(valueUnit));
     emit controlCommandSent(m_currentMode, targetValue);
 }
 
 // 私有方法
 void MotorModeControlManager::updateTargetValueFromParameter()
 {
-    // 根据当前模式将对应模式的参数值(0-100)转换为对应的目标值范围
     switch (m_currentMode) {
     case TORQUE_MODE:
-        // 力矩模式: 力矩参数值直接对应目标力矩值
-        setTargetTorque(m_torqueParameter); // 参数值直接对应力矩值
-        log(QString("力矩模式目标值更新: %1 Nm (参数值: %2)").arg(m_targetTorque).arg(m_torqueParameter));
+        setTargetTorque(m_torqueParameter);
         break;
-        
     case SPEED_MODE:
-        // 速度模式: 速度参数值直接对应目标速度值
-        setTargetSpeed(m_speedParameter); // 参数值直接对应速度值
-        log(QString("速度模式目标值更新: %1 RPM (参数值: %2)").arg(m_targetSpeed).arg(m_speedParameter));
+        setTargetSpeed(m_speedParameter);
         break;
-        
     case POSITION_MODE:
-        // 位置模式: 位置参数值直接对应角度值
-        setTargetPosition(m_positionParameter); // 参数值直接对应角度值
-        log(QString("位置模式目标值更新: %1 度 (参数值: %2)").arg(m_targetPosition).arg(m_positionParameter));
+        setTargetPosition(m_positionParameter);
         break;
     }
 }

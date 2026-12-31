@@ -49,6 +49,7 @@ class FOCChartManager : public QObject
 
 
 public:
+    static FOCChartManager* getInstance();
     explicit FOCChartManager(QObject *parent = nullptr);
     
     // 获取可用变量列表
@@ -102,6 +103,8 @@ public:
     
     // 串口数据接收处理槽函数
     Q_INVOKABLE void onReadDataReceived(uint8_t dataId, uint32_t dataValue);
+    Q_INVOKABLE void onStatusReportReceived(int currentU_mA, int currentV_mA, int currentW_mA,
+                                            int speed_rpm, int position_0p1deg);
 
 signals:
     void availableVariablesChanged();
