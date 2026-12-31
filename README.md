@@ -35,14 +35,14 @@ FOC_CTRL 是配套 FOC 电机控制板使用的 Qt Quick 桌面调试工具，�
 ### 2.1 依赖
 
 - Qt **6.8 及以上**（本机验证环境：Qt 6.8.3 MinGW 64-bit），需要模块：
-  `Quick`、`QuickControls2`、`Charts`、`SerialPort`、`Test`
+  `Quick`、`QuickControls2`、`Qml`、`Charts`、`SerialPort`、`Test`
 - CMake ≥ 3.16，C++ 编译器（MinGW 或 MSVC）
 
 ### 2.2 用 Qt Creator 打开
 
 1. 打开 `FOC_CTRL/CMakeLists.txt`；
 2. 选择 Qt 6.8+ MinGW 64-bit 套件，配置项目；
-3. 构建并运行，主程序为 `appFOC_CTRL.exe`，自动化测试程序为 `tst_foc_ctrl.exe`。
+3. 构建并运行，主程序为 `appFOC_CTRL.exe`，自动化测试程序为 `tst_foc_ctrl.exe`（核心协议）和 `tst_foc_qml.exe`（QML 界面交互）。
 
 ### 2.3 命令行编译（示例）
 
@@ -77,7 +77,8 @@ cmake --build E:\Project\FOC_CTRL\build
 | `ringbuf.c/.h` | 环形缓冲区（与下位机同一份实现） |
 | `DOC/motor_protocol.h` | 协议头文件副本（与固件 `src/common/motor_protocol.h` 保持一致，GBK 编码） |
 | `DOC/FOC控制上位机需求文档.md` | 需求文档 |
-| `tests/tst_foc_ctrl.cpp` | 自动化测试（进程内模拟串口 + 模拟电机协议） |
+| `tests/tst_foc_ctrl.cpp` | 核心自动化测试（进程内模拟串口 + 模拟电机协议） |
+| `tests/tst_foc_qml.cpp` | QML 界面交互测试（输入数值、点击使能、参数与滑块同步） |
 | `tools/mock_motor.py` | Python 模拟电机固件脚本，可挂在串口上联调 |
 
 ---
@@ -148,7 +149,7 @@ cmake --build E:\Project\FOC_CTRL\build
 - **▶ / ⏸ 按钮**：切换使能状态（绿色为已使能）：
   - 使能：要求串口已连接，发送 `CMD_MOTOR_START (0x03)`，随后按当前模式与参数下发一次目标命令；
   - 禁能：发送 `CMD_MOTOR_STOP (0x04)`。
-- **参数值输入框 / 滑块**（输入时实时写入后端，回车/失焦做格式化；点击使能前会自动提交输入框当前值；滑块松手生效；使能状态下修改参数会自动下发控制命令）：
+- **参数值输入框 / 滑块**（输入时实时写入后端，回车/失焦做格式化；点击使能前会自动提交输入框当前值；拖动滑块实时生效并与输入框同步；使能状态下修改参数会自动下发控制命令）：
   - 力矩模式：`-3000 ~ 3000`，单位 mA，发送 `CMD_TORQUE_CONTROL (0x0A)`，数据区 Byte2~3 为 int16 小端 mA；
   - 速度模式：`-3000 ~ 3000`，单位 RPM，发送 `CMD_SPEED_CONTROL (0x0B)`，Byte2~3 为 int16 小端 RPM；
   - 位置模式：`-360 ~ 360`，单位度，发送 `CMD_POSITION_CONTROL (0x0C)`，Byte2~3 为 int16 小端 0.1 度（如 `12.5°` 发送 `125`）。
@@ -252,9 +253,9 @@ cmake --build E:\Project\FOC_CTRL\build
 
 ## 5. 模拟电机与自动化测试
 
-### 5.1 C++ 自动化测试（进程内模拟串口）
+### 5.1 C++ 自动化测试
 
-`tests/tst_foc_ctrl.cpp` 通过 `SerialTransport` 注入 `MockTransport` + `MockMotor`，不依赖真实串口和硬件，覆盖：
+**`tests/tst_foc_ctrl.cpp`** 通过 `SerialTransport` 注入 `MockTransport` + `MockMotor`，不依赖真实串口和硬件，覆盖：
 
 - 帧组装与校验和
 - 同 ID 读请求队列合并（防积压、防饿死）
@@ -266,12 +267,19 @@ cmake --build E:\Project\FOC_CTRL\build
 - 启动/停止命令与 `0x05` 应答解析（状态 Byte2 + 模式 Byte3）
 - 日志捕获、级别过滤、Error 计数
 
+**`tests/tst_foc_qml.cpp`** 加载 `qml/MotorModeControlModule.qml` 做真实界面交互测试，覆盖：
+
+- 输入框输入 1000（模拟未按回车直接点 ▶）：点击后自动提交数值、进入使能，并发出 `0x03` 启动帧和 `0x0A` 力矩帧（`E8 03` = 1000 mA）
+- 输入框与滑块双向同步（输入 1000 后滑块同步到 1000；再次输入 500 后滑块同步到 500 并下发 500 mA）
+- 再次点击 ▶：取消使能并发出 `0x04` 停止帧
+
 运行：
 
 ```powershell
 $env:Path = "D:\app\QT\Tools\mingw1310_64\bin;D:\app\QT\6.8.3\mingw_64\bin;" + $env:Path
 $env:QT_QPA_PLATFORM = "offscreen"   # 无桌面环境时
 E:\Project\FOC_CTRL\build\Desktop_Qt_6_9_2_MinGW_64_bit-Debug\tst_foc_ctrl.exe
+E:\Project\FOC_CTRL\build\Desktop_Qt_6_9_2_MinGW_64_bit-Debug\tst_foc_qml.exe
 ```
 
 或在构建目录执行 `ctest --output-on-failure`。
